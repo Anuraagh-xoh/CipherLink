@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Connect with Users</h1>
+    <p class="page-subtitle">Select a user to start a secure conversation</p>
+</div>
+
+<div class="user-card-grid">
+    {% for user in users %}
+    <div class="user-card">
+        <div class="user-card-content">
+            <div class="user-avatar">
+                {{ user.username[0].upper() }}
+            </div>
+            <div class="user-card-info">
+                <h3>{{ user.username }}</h3>
+                <p>{{ user.email }}</p>
+                <div class="user-meta">
+                    <span class="user-card-badge">
+                        <i class="fas fa-key" aria-hidden="true"></i>
+                        <span>{{ user.get_public_key_fingerprint() }}</span>
+                    </span>
+                    {% set status = current_user.get_chat_status_with(user.id) %}
+                    <span class="status-badge status-{{ status }}">
+                        {{ status|title }}
+                    </span>
+                </div>
+
+                <div class="user-card-actions">
+                    {% set status = current_user.get_chat_status_with(user.id) %}
+                    {% set rejected_request = current_user.sent_requests|selectattr('recipient_id', 'equalto',
+                    user.id)|selectattr('status', 'equalto', 'rejected')|first %}
+
+                    {% if status == 'active' %}
+                    <a href="{{ url_for('chat.chat', user_id=user.id) }}" class="action-btn chat-btn">
+                        <i class="fas fa-comments" aria-hidden="true"></i> Chat
+                    </a>
+
+                    {% elif status == 'pending' %}
+                    <span class="action-btn pending-btn">
+                        <i class="fas fa-clock" aria-hidden="true"></i> Pending
+                    </span>
+
+                    {% elif status == 'requested' %}
+                    {% set request = current_user.received_requests|selectattr('sender_id', 'equalto', user.id)|first %}
+                    <div class="action-row">
+                        <form action="{{ url_for('chat.respond_chat_request', request_id=request.id) }}" method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                            <input type="hidden" name="action" value="accept">
+                            <button type="submit" class="action-btn accept-btn">
+                                <i class="fas fa-check" aria-hidden="true"></i> Accept
+                            </button>
+                        </form>
+                        <form action="{{ url_for('chat.respond_chat_request', request_id=request.id) }}" method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                            <input type="hidden" name="action" value="reject">
+                            <button type="submit" class="action-btn reject-btn">
+                                <i class="fas fa-times" aria-hidden="true"></i> Reject
+                            </button>
+                        </form>
+                    </div>
+
+                    {% elif rejected_request %}
+                    <span class="action-btn rejected-btn">
+                        <i class="fas fa-ban" aria-hidden="true"></i> Rejected
+                    </span>
+                    <span class="helper-text mt-1">
+                        You can request again after 24 hours
+                    </span>
+
+                    {% else %}
+                    <form action="{{ url_for('chat.send_request', recipient_id=user.id) }}" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                        <button type="submit" class="action-btn request-btn">
+                            <i class="fas fa-user-plus" aria-hidden="true"></i> Request Chat
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

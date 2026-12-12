@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<!-- TOAST Container -->
+<div id="toast-container" class="toast-stack hidden">
+    <div id="toast" class="toast hidden"></div>
+</div>
+
+<!-- Registration Form -->
+<div class="auth-layout">
+    <div class="card auth-card">
+        <div class="card-header">
+            <h1 class="page-title">Register</h1>
+            <p class="page-subtitle">Create your account to start secure messaging.</p>
+        </div>
+
+    <form method="POST" action="">
+        {{ form.hidden_tag() }}
+
+        <!-- Username -->
+            <div class="form-group">
+                {{ form.username.label(class="form-label") }}
+                {{ form.username(class="form-input") }}
+            {% if form.username.errors %}
+                <p class="form-error">{{ form.username.errors[0] }}</p>
+            {% endif %}
+        </div>
+
+        <!-- Email -->
+            <div class="form-group">
+                {{ form.email.label(class="form-label") }}
+                {{ form.email(class="form-input") }}
+            {% if form.email.errors %}
+                <p class="form-error">{{ form.email.errors[0] }}</p>
+            {% endif %}
+        </div>
+
+        <!-- Password -->
+            <div class="form-group">
+                {{ form.password.label(class="form-label") }}
+                {{ form.password(class="form-input", id="password") }}
+            {% if form.password.errors %}
+                <p class="form-error">{{ form.password.errors[0] }}</p>
+            {% endif %}
+
+            <div class="mt-2">
+                    <div class="strength-bar">
+                        <div id="strength-bar" class="strength-fill" style="width: 0%;">
+                    </div>
+                </div>
+                    <p id="strength-text" class="helper-text mt-1"></p>
+                    <ul id="password-requirements" class="requirements">
+                        <li id="length-check">At least 8 characters <span></span></li>
+                        <li id="uppercase-check">At least 1 uppercase letter <span></span></li>
+                        <li id="number-check">At least 1 number <span></span></li>
+                        <li id="special-check">At least 1 special character <span></span></li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- Confirm Password -->
+            <div class="form-group">
+                {{ form.confirm_password.label(class="form-label") }}
+                {{ form.confirm_password(class="form-input", id="confirm-password") }}
+            {% if form.confirm_password.errors %}
+                <p class="form-error">{{ form.confirm_password.errors[0] }}</p>
+            {% endif %}
+                <p id="mismatch-warning" class="form-error hidden">Passwords do not match.</p>
+        </div>
+
+        <!-- Submit Button -->
+            <div class="form-actions">
+                {{ form.submit(class="btn btn-primary btn-block", id="submit-button") }}
+            </div>
+    </form>
+
+    <!-- Login Link -->
+        <div class="card-footer">
+            <a href="{{ url_for('auth.login') }}" class="link">
+                Already have an account? Login
+            </a>
+        </div>
+</div>
+</div>
+
+<!-- JavaScript -->
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const passwordInput = document.getElementById('password');
+        const confirmPasswordInput = document.getElementById('confirm-password');
+        const strengthBar = document.getElementById('strength-bar');
+        const strengthText = document.getElementById('strength-text');
+        const lengthCheck = document.getElementById('length-check').querySelector('span');
+        const uppercaseCheck = document.getElementById('uppercase-check').querySelector('span');
+        const numberCheck = document.getElementById('number-check').querySelector('span');
+        const specialCheck = document.getElementById('special-check').querySelector('span');
+        const mismatchWarning = document.getElementById('mismatch-warning');
+        const submitButton = document.getElementById('submit-button');
+        const toast = document.getElementById('toast');
+        const toastContainer = document.getElementById('toast-container');
+        const form = document.querySelector('form');
+
+        function showToast(message, type = 'info') {
+            toast.textContent = message;
+            toast.className = 'toast animate-slide-down';
+            toastContainer.classList.remove('hidden');
+            toast.classList.remove('hidden');
+
+            if (type === 'success') {
+                toast.classList.add('toast-success');
+            } else if (type === 'error') {
+                toast.classList.add('toast-error');
+            } else if (type === 'warning') {
+                toast.classList.add('toast-warning');
+            } else {
+                toast.classList.add('toast-info');
+            }
+
+            setTimeout(() => {
+                toast.classList.add('hidden');
+                toastContainer.classList.add('hidden');
+            }, 5000);
+        }
+
+        const evaluatePassword = (password) => {
+            let score = 0;
+            const checks = {
+                length: password.length >= 8,
+                uppercase: /[A-Z]/.test(password),
+                number: /[0-9]/.test(password),
+                special: /[!@#$%^&*(),.?":{}|<>]/.test(password)
+            };
+            score = Object.values(checks).filter(Boolean).length;
+
+            lengthCheck.textContent = checks.length ? '✔' : '✘';
+            lengthCheck.style.color = checks.length ? 'green' : 'red';
+            uppercaseCheck.textContent = checks.uppercase ? '✔' : '✘';
+            uppercaseCheck.style.color = checks.uppercase ? 'green' : 'red';
+            numberCheck.textContent = checks.number ? '✔' : '✘';
+            numberCheck.style.color = checks.number ? 'green' : 'red';
+            specialCheck.textContent = checks.special ? '✔' : '✘';
+            specialCheck.style.color = checks.special ? 'green' : 'red';
+
+            return {
+                score,
+                valid: checks.length && checks.uppercase && checks.number && checks.special,
+                checks
+            };
+        };
+
+        const updateStrengthIndicator = () => {
+            const password = passwordInput.value;
+            const result = evaluatePassword(password);
+
+            let strength = '';
+            let color = '';
+            let width = '';
+
+            switch (result.score) {
+                case 0:
+                case 1:
+                    strength = 'Weak';
+                    color = 'strength-weak';
+                    width = '25%';
+                    break;
+                case 2:
+                    strength = 'Good';
+                    color = 'strength-good';
+                    width = '50%';
+                    break;
+                case 3:
+                    strength = 'Strong';
+                    color = 'strength-strong';
+                    width = '75%';
+                    break;
+                case 4:
+                    strength = 'Very Strong';
+                    color = 'strength-very-strong';
+                    width = '100%';
+                    break;
+            }
+
+            strengthBar.style.width = width;
+            strengthBar.className = `strength-fill ${color}`;
+            strengthText.textContent = password ? `Password Strength: ${strength}` : '';
+        };
+
+        const checkPasswordMatch = () => {
+            const password = passwordInput.value;
+            const confirmPassword = confirmPasswordInput.value;
+            mismatchWarning.classList.toggle('hidden', password === confirmPassword || !confirmPassword);
+        };
+
+        const updateSubmitButton = () => {
+            const password = passwordInput.value;
+            const confirmPassword = confirmPasswordInput.value;
+            const result = evaluatePassword(password);
+            const isValid = result.valid && password === confirmPassword;
+
+            if (isValid) {
+                submitButton.classList.remove('btn-disabled');
+            } else {
+                submitButton.classList.add('btn-disabled');
+            }
+        };
+
+        passwordInput.addEventListener('input', () => {
+            updateStrengthIndicator();
+            checkPasswordMatch();
+            updateSubmitButton();
+            hideToast();
+        });
+
+        confirmPasswordInput.addEventListener('input', () => {
+            checkPasswordMatch();
+            updateSubmitButton();
+            hideToast();
+        });
+
+        const hideToast = () => {
+            toast.classList.add('hidden');
+            toastContainer.classList.add('hidden');
+        };
+
+        form.addEventListener('submit', (e) => {
+            const password = passwordInput.value;
+            const confirmPassword = confirmPasswordInput.value;
+            const result = evaluatePassword(password);
+
+            let failedPolicies = [];
+            if (password.length < 8) failedPolicies.push("at least 8 characters");
+            if (!/[A-Z]/.test(password)) failedPolicies.push("1 uppercase letter");
+            if (!/[0-9]/.test(password)) failedPolicies.push("1 number");
+            if (!/[!@#$%^&*(),.?\":{}|<>]/.test(password)) failedPolicies.push("1 special character");
+            if (password !== confirmPassword) failedPolicies.push("passwords must match");
+
+            if (!result.valid || password !== confirmPassword) {
+                e.preventDefault();
+                const errorMessage = `Password requirements not met:\n- ${failedPolicies.join('\n- ')}`;
+                showToast(errorMessage, 'error');
+            }
+        });
+
+        updateStrengthIndicator();
+    });
+</script>
+
+{% endblock %}

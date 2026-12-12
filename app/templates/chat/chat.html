@@ -1,0 +1,633 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div id="toast-container" class="toast-stack hidden">
+    <div id="toast" class="toast animate-slide-down hidden"></div>
+</div>
+
+<div class="chat-layout">
+    <!-- Sidebar -->
+    <aside class="chat-sidebar">
+        <div class="chat-sidebar-header">
+            <h2 class="section-title">Chats</h2>
+        </div>
+        <div class="chat-sidebar-list">
+            {% for user in users %}
+            <a href="{{ url_for('chat.chat', user_id=user.id) }}"
+                class="chat-user-row {% if user.id == recipient.id %}is-active{% endif %}">
+                <div class="chat-user-row-inner">
+                    <div class="avatar avatar-sm">
+                        {{ user.username[0].upper() }}
+                    </div>
+                    <div class="chat-user-meta">
+                        <h3 class="chat-user-name">{{ user.username }}</h3>
+                        <p class="chat-user-email">{{ user.email }}</p>
+                    </div>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+    </aside>
+
+    <!-- Main Chat Area -->
+    <section class="chat-main">
+        <!-- Chat Header -->
+        <div class="chat-header">
+            <div class="chat-header-left">
+                <button id="mobile-sidebar-toggle" class="icon-btn" type="button" aria-label="Open chat list">
+                    <i class="fas fa-bars" aria-hidden="true"></i>
+                </button>
+                <div class="avatar avatar-md">
+                    {{ recipient.username[0].upper() }}
+                </div>
+                <div class="chat-header-meta">
+                    <h1 class="chat-title">{{ recipient.username }}</h1>
+                    <p class="chat-subtitle">
+                        <i class="fas fa-circle" aria-hidden="true"></i>
+                        {% if recipient.last_seen %}
+                        Last seen {{ recipient.last_seen.strftime('%Y-%m-%d %H:%M') }}
+                        {% else %}
+                        Never seen
+                        {% endif %}
+                    </p>
+                </div>
+            </div>
+            <div class="chat-header-right">
+                <div class="pill pill-secure">
+                    <i class="fas fa-lock" aria-hidden="true"></i>
+                    End-to-End Encrypted
+                </div>
+            </div>
+        </div>
+
+        <!-- Chat Messages -->
+        <div class="chat-messages" id="chat-messages">
+            {% for message in messages %}
+            <div
+                class="message-wrapper {% if message.is_current_user %}is-sent{% else %}is-received{% endif %}">
+                <div
+                    class="message-bubble {% if message.is_current_user %}message-sent{% else %}message-received{% endif %}">
+                    <!-- File Display -->
+                    {% if message.is_file and message.file_path %}
+                    <div class="mb-2">
+                        {% set file_ext = message.file_path.split('.')[-1] | lower %}
+                        {% if file_ext in ['jpg', 'jpeg', 'png', 'gif'] %}
+                        <div class="relative">
+                            <img src="{{ url_for('chat.preview_file', message_id=message.id) }}"
+                                class="chat-image"
+                                onclick="openImagePreview(this.src)">
+
+                            <a href="{{ url_for('chat.download_file', message_id=message.id) }}"
+                                class="download-fab"
+                                download>
+                                <i class="fas fa-download" aria-hidden="true"></i>
+                            </a>
+                        </div>
+                        {% else %}
+                        <div class="file-chip">
+                            <div class="file-chip-left">
+                                <i class="fas fa-file" aria-hidden="true"></i>
+                                <span class="file-chip-name">
+                                    {{ message.file_path.split('/')[-1] }}
+                                </span>
+                            </div>
+                            <a href="{{ url_for('chat.download_file', message_id=message.id) }}?download=1"
+                                class="file-chip-action">
+                                <i class="fas fa-download" aria-hidden="true"></i> Download
+                            </a>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+
+                    <!-- Message Content -->
+                    {% if message.body %}
+                    <p class="break-words leading-relaxed">{{ message.body }}</p>
+                    {% endif %}
+
+                    <div class="message-meta">
+                        <span class="message-time">{{ message.formatted_timestamp }}</span>
+                        <div class="message-meta-right">
+                            {% if not message.is_current_user and not message.signature_valid and message.body %}
+                            <i class="fas fa-exclamation-triangle"
+                                title="Signature verification failed"></i>
+                            {% endif %}
+                            {% if message.is_current_user %}
+                            <div class="delivery-status">
+                                <i class="fas fa-check delivery-tick" title="Delivered"></i>
+                            </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <!-- Message Form -->
+        <div class="chat-input">
+            <form id="message-form" method="POST" action="{{ url_for('chat.chat', user_id=recipient.id) }}"
+                enctype="multipart/form-data">
+                {{ form.hidden_tag() }}
+                <meta name="csrf-token" content="{{ form.csrf_token._value() }}">
+
+                <div class="chat-input-inner">
+                    <!-- File Preview -->
+                    <div id="file-preview" class="file-preview hidden">
+                    </div>
+
+                    <!-- Message Input and Buttons -->
+                    <div class="chat-input-row">
+                        {{ form.message(class="chat-textarea", placeholder="Type your secure message...", rows="1") }}
+
+                        <!-- Hidden File Input -->
+                        {{ form.file_data(class="hidden", id="file-input") }}
+
+                        <!-- Custom File Button -->
+                        <label for="file-input"
+                            class="btn btn-secondary">
+                            <i class="fas fa-paperclip" aria-hidden="true"></i>
+                            <span>Attach</span>
+                        </label>
+
+                        <button type="submit" id="send-button"
+                            class="btn btn-primary">
+                            <i class="fas fa-paper-plane" aria-hidden="true"></i>
+                            <span>Send</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </section>
+</div>
+
+<!-- Mobile Sidebar -->
+<div id="mobile-sidebar" class="mobile-sidebar hidden">
+    <div class="mobile-sidebar-panel -translate-x-full">
+        <div class="mobile-sidebar-header">
+            <h2 class="section-title">Chats</h2>
+            <button id="close-mobile-sidebar" class="icon-btn" type="button" aria-label="Close chat list">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="mobile-sidebar-list">
+            {% for user in users %}
+            <a href="{{ url_for('chat.chat', user_id=user.id) }}"
+                class="chat-user-row {% if user.id == recipient.id %}is-active{% endif %}">
+                <div class="chat-user-row-inner">
+                    <div class="avatar avatar-sm">
+                        {{ user.username[0].upper() }}
+                    </div>
+                    <div class="chat-user-meta">
+                        <h3 class="chat-user-name">{{ user.username }}</h3>
+                        <p class="chat-user-email">{{ user.email }}</p>
+                    </div>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<!-- Image Preview Modal -->
+<div id="image-modal" class="image-modal hidden">
+    <div class="image-modal-inner">
+        <button class="image-modal-close" type="button" onclick="closeImagePreview()">×</button>
+        <div class="image-modal-stage">
+            <img src="" class="image-modal-img" id="modal-image" alt="Preview">
+        </div>
+    </div>
+</div>
+
+<script>
+    // Global variables
+    let isSubmitting = false;
+    const messagesContainer = document.getElementById('chat-messages');
+    const messageForm = document.getElementById('message-form');
+    const messageInput = document.querySelector('textarea[name="message"]');
+    const fileInput = document.getElementById('file-input');
+    const filePreview = document.getElementById('file-preview');
+    const sendButton = document.getElementById('send-button');
+
+    // Get CSRF token
+    const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+
+    // Toast Types and Styles
+    function showToast(message, type = 'info') {
+        const toast = document.getElementById('toast');
+        const container = document.getElementById('toast-container');
+
+        toast.classList.remove('hidden');
+        container.classList.remove('hidden');
+
+        toast.textContent = message;
+
+        // Reset styles
+        toast.className = 'toast animate-slide-down';
+
+        // Apply style based on type
+        if (type === 'success') {
+            toast.classList.add('toast-success');
+        } else if (type === 'error') {
+            toast.classList.add('toast-error');
+        } else if (type === 'warning') {
+            toast.classList.add('toast-warning');
+        } else {
+            toast.classList.add('toast-info');
+        }
+
+        // Auto hide toast
+        setTimeout(() => {
+            toast.classList.add('hidden');
+            container.classList.add('hidden');
+        }, 3000);
+    }
+
+    // Image Preview Functions
+    function openImagePreview(src) {
+        const modal = document.getElementById('image-modal');
+        const modalImg = document.getElementById('modal-image');
+        modalImg.src = src.replace('?preview=1', '');
+        modal.classList.remove('hidden');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeImagePreview() {
+        document.getElementById('image-modal').classList.add('hidden');
+        document.body.style.overflow = '';
+    }
+
+    // Close modal when clicking outside image
+    document.getElementById('image-modal').addEventListener('click', function (e) {
+        if (e.target === this) closeImagePreview();
+    });
+
+    // Mobile sidebar toggle
+    const mobileSidebarToggle = document.getElementById('mobile-sidebar-toggle');
+    const mobileSidebar = document.getElementById('mobile-sidebar');
+    const closeMobileSidebar = document.getElementById('close-mobile-sidebar');
+
+    if (mobileSidebarToggle) {
+        mobileSidebarToggle.addEventListener('click', () => {
+            mobileSidebar.classList.remove('hidden');
+            setTimeout(() => {
+                mobileSidebar.querySelector('.mobile-sidebar-panel').classList.remove('-translate-x-full');
+            }, 50);
+        });
+    }
+
+    if (closeMobileSidebar) {
+        closeMobileSidebar.addEventListener('click', () => {
+            mobileSidebar.querySelector('.mobile-sidebar-panel').classList.add('-translate-x-full');
+            setTimeout(() => {
+                mobileSidebar.classList.add('hidden');
+            }, 300);
+        });
+    }
+
+    // Auto-scroll to bottom function
+    function scrollToBottom(smooth = true) {
+        setTimeout(() => {
+            messagesContainer.scrollTo({
+                top: messagesContainer.scrollHeight,
+                behavior: smooth ? 'smooth' : 'auto'
+            });
+        }, 100);
+    }
+
+    // Add message to UI function
+    function addMessageToUI(messageData) {
+
+        function escapeHTML(str) {
+            return str
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+
+        const messageWrapper = document.createElement('div');
+        messageWrapper.className = 'message-wrapper is-sent';
+
+        let fileContent = '';
+        if (messageData.file_url && messageData.filename) {
+            const fileExt = messageData.filename.split('.').pop().toLowerCase();
+            const isImage = ['jpg', 'jpeg', 'png', 'gif'].includes(fileExt);
+
+            if (isImage) {
+                const previewSrc = messageData.preview_file || messageData.file_url;
+                fileContent = `
+                <div class="relative mb-2">
+                    <img src="${previewSrc}"
+                         class="chat-image"
+                         onclick="openImagePreview('${previewSrc}')">
+                    <a href="${messageData.preview_file || messageData.file_url}"
+                       class="download-fab"
+                       download>
+                        <i class="fas fa-download" aria-hidden="true"></i>
+                    </a>
+                </div>
+            `;
+            } else {
+                fileContent = `
+                <div class="file-chip mb-2">
+                    <div class="file-chip-left">
+                        <i class="fas fa-file" aria-hidden="true"></i>
+                        <span class="file-chip-name">${messageData.filename}</span>
+                    </div>
+                    <a href="${messageData.download_url || messageData.file_url}" class="file-chip-action" download>
+                        <i class="fas fa-download" aria-hidden="true"></i> Download
+                    </a>
+                </div>
+            `;
+            }
+        }
+
+        const currentTime = new Date().toLocaleTimeString('en-US', {
+            hour12: false,
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+
+        messageWrapper.innerHTML = `
+        <div class="message-bubble message-sent">
+            ${fileContent}
+            ${messageData.body ? `<p class="break-words leading-relaxed">${escapeHTML(messageData.body)}</p>` : ''}
+            <div class="message-meta">
+                <span class="message-time">${currentTime}</span>
+                <div class="message-meta-right">
+                    <div class="delivery-status">
+                        <i class="fas fa-check delivery-tick delivering" title="Sending..."></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+        messagesContainer.appendChild(messageWrapper);
+        scrollToBottom();
+
+        return messageWrapper;
+    }
+
+    // AJAX form submission
+    messageForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+
+        if (isSubmitting) return;
+
+        const messageText = messageInput.value.trim();
+        const hasFile = fileInput.files && fileInput.files.length > 0;
+
+        if (!messageText && !hasFile) {
+            showToast('Please enter a message or select a file', 'error');
+            return;
+        }
+
+        isSubmitting = true;
+        sendButton.disabled = true;
+        sendButton.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span>Sending...</span>';
+
+        // Create FormData object to preserve original form structure
+        const formData = new FormData(this);
+
+        // Add message to UI immediately
+        const messageData = {
+            body: messageText,
+            filename: hasFile ? fileInput.files[0].name : null,
+            file_url: hasFile ? URL.createObjectURL(fileInput.files[0]) : null,
+            download_url: null,  // temporary
+            preview_file: null    // temporary
+        };
+        const messageElement = addMessageToUI(messageData);
+
+        // Clear form
+        messageInput.value = '';
+        messageInput.style.height = 'auto';
+        fileInput.value = '';
+        filePreview.innerHTML = '';
+        filePreview.classList.add('hidden');
+
+        // Send to server with proper headers
+        fetch(this.action, {
+            method: 'POST',
+            body: formData,
+            headers: {
+                'X-CSRFToken': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            credentials: 'same-origin'
+        })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const contentType = response.headers.get('content-type');
+                if (contentType && contentType.includes('application/json')) {
+                    return response.json();
+                } else {
+                    return { success: true };
+                }
+            })
+            .then(data => {
+                console.log('Message sent successfully:', data);
+
+                // Update preview/download links
+                if (data.preview_url || data.download_url) {
+                    const imgEl = messageElement.querySelector('img');
+                    const downloadAnchor = messageElement.querySelector('a[download]');
+
+                    if (imgEl && data.preview_url) {
+                        imgEl.src = data.preview_url;
+                        imgEl.setAttribute('onclick', `openImagePreview('${data.preview_url}')`);
+                    }
+
+                    if (downloadAnchor && data.download_url) {
+                        downloadAnchor.href = data.download_url;
+                    }
+                }
+
+                // Update delivery tick
+                const deliveryTick = messageElement.querySelector('.delivery-tick');
+                if (deliveryTick) {
+                    deliveryTick.classList.remove('delivering');
+                    deliveryTick.classList.add('delivered');
+                    deliveryTick.title = 'Delivered';
+                }
+            })
+
+            .catch(error => {
+                console.error('Error sending message:', error);
+                if (messageElement && messageElement.parentNode) {
+                    messageElement.parentNode.removeChild(messageElement);
+                }
+                showToast('Failed to send message. Please try again.', 'error');
+            })
+            .finally(() => {
+                isSubmitting = false;
+                sendButton.disabled = false;
+                sendButton.innerHTML = '<i class="fas fa-paper-plane" aria-hidden="true"></i><span>Send</span>';
+            });
+    });
+
+    // File preview handler
+    fileInput.addEventListener('change', function () {
+        filePreview.innerHTML = '';
+        filePreview.classList.add('hidden');
+
+        if (this.files && this.files.length > 0) {
+            const file = this.files[0];
+            const fileExt = file.name.split('.').pop().toLowerCase();
+
+            const allowedFileExtensions = ['png', 'jpg', 'jpeg', 'gif', 'pdf', 'doc', 'docx', 'txt'];
+
+            if (!allowedFileExtensions.includes(fileExt)) {
+                showToast(`🚫 File type ".${fileExt}" is not allowed .\nAllowed: ${allowedFileExtensions.join(', ')}`, 'warning');
+                this.value = '';
+                return;
+            }
+
+            if (['jpg', 'jpeg', 'png', 'gif'].includes(fileExt)) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    filePreview.innerHTML = `
+                    <div class="file-preview-row">
+                        <img src="${e.target.result}" class="file-preview-img" alt="File preview">
+                        <span class="file-preview-name">${file.name}</span>
+                        <button type="button" class="icon-btn danger" id="clear-file" aria-label="Remove file">
+                            <i class="fas fa-times" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                `;
+                    filePreview.classList.remove('hidden');
+                    setupClearFileButton();
+                };
+                reader.readAsDataURL(file);
+            } else {
+                filePreview.innerHTML = `
+                <div class="file-preview-row">
+                    <i class="fas fa-file" aria-hidden="true"></i>
+                    <span class="file-preview-name">${file.name}</span>
+                    <button type="button" class="icon-btn danger" id="clear-file" aria-label="Remove file">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                </div>
+            `;
+                filePreview.classList.remove('hidden');
+                setupClearFileButton();
+            }
+        }
+    });
+
+    function setupClearFileButton() {
+        const clearButton = document.getElementById('clear-file');
+        if (clearButton) {
+            clearButton.addEventListener('click', () => {
+                fileInput.value = '';
+                filePreview.innerHTML = '';
+                filePreview.classList.add('hidden');
+            });
+        }
+    }
+
+    // Auto-resize textarea
+    if (messageInput) {
+        messageInput.addEventListener('input', function () {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+        });
+
+        // Submit on Enter (but not Shift+Enter)
+        messageInput.addEventListener('keypress', function (e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                messageForm.dispatchEvent(new Event('submit'));
+            }
+        });
+    }
+
+    // Message refresh function (for receiving new messages)
+    function loadMessages() {
+        fetch(`/get_messages/{{ recipient.id }}`)
+            .then(response => response.json())
+            .then(messages => {
+                const currentMessageCount = messagesContainer.children.length;
+                if (messages.length > currentMessageCount) {
+                    const wasAtBottom = messagesContainer.scrollTop + messagesContainer.clientHeight >= messagesContainer.scrollHeight - 50;
+
+                    for (let i = currentMessageCount; i < messages.length; i++) {
+                        const msg = messages[i];
+                        if (!msg.is_current_user) {
+                            const messageDiv = document.createElement('div');
+                            messageDiv.className = 'message-wrapper is-received';
+
+                            let fileContent = '';
+                            if (msg.is_file && msg.file_url && msg.filename) {
+                                const fileExt = msg.filename.split('.').pop().toLowerCase();
+                                if (['jpg', 'jpeg', 'png', 'gif'].includes(fileExt)) {
+                                    fileContent = `
+                                        <div class="relative mb-2">
+                                            <img src="${msg.file_url}?preview=1"
+                                                 class="chat-image"
+                                                 onclick="openImagePreview(this.src)">
+                                            <a href="${msg.file_url}?download=1"
+                                               class="download-fab"
+                                               download>
+                                                <i class="fas fa-download" aria-hidden="true"></i>
+                                            </a>
+                                        </div>
+                                    `;
+                                } else {
+                                    fileContent = `
+                                        <div class="file-chip mb-2">
+                                            <div class="file-chip-left">
+                                                <i class="fas fa-file" aria-hidden="true"></i>
+                                                <span class="file-chip-name">${msg.filename}</span>
+                                            </div>
+                                            <a href="${msg.file_url}?download=1" class="file-chip-action">
+                                                <i class="fas fa-download" aria-hidden="true"></i> Download
+                                            </a>
+                                        </div>
+                                    `;
+                                }
+                            }
+
+                            messageDiv.innerHTML = `
+                                <div class="message-bubble message-received">
+                                    ${fileContent}
+                                    ${msg.body ? `<p class="break-words leading-relaxed">${escapeHTML(msg.body)}</p>` : ''}
+                                    <div class="message-meta">
+                                        <span>${new Date(msg.js_timestamp).toLocaleString()}</span>
+                                        ${!msg.signature_valid && msg.body ? `
+                                            <i class="fas fa-exclamation-triangle" title="Signature verification failed"></i>
+                                        ` : ''}
+                                    </div>
+                                </div>
+                            `;
+
+                            messagesContainer.appendChild(messageDiv);
+                        }
+                    }
+
+                    if (wasAtBottom) {
+                        scrollToBottom();
+                    }
+                }
+            })
+            .catch(error => {
+                console.error('Error loading messages:', error);
+            });
+    }
+
+    // Auto-refresh messages every 3 seconds
+    setInterval(loadMessages, 3000);
+
+    // Initial scroll to bottom
+    setTimeout(() => {
+        scrollToBottom(false);
+    }, 100);
+</script>
+{% endblock %}

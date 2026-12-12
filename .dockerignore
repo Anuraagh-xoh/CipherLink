@@ -1,0 +1,34 @@
+cat > .dockerignore <<'EOF'
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+venv/
+venv311/
+.venv/
+env/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.backup
+*.bak
+
+# Local files
+.git/
+.vscode/
+.tmp/
+.DS_Store
+
+# Uploaded files
+static/uploads/
+EOF

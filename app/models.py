@@ -32,9 +32,14 @@ class User(UserMixin, db.Model):
     public_key = db.Column(db.Text, nullable=False)
     private_key = db.Column(db.Text, nullable=False)
 
+    # X.509 digital certificate issued by CipherLink Root CA
+    certificate_pem = db.Column(db.Text, nullable=True)
+
     created_at = db.Column(
         db.DateTime, default=lambda: datetime.now()
     )
+
+
 
     last_seen = db.Column(
         db.DateTime, default=lambda: datetime.now()

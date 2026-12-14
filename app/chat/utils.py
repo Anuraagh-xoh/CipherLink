@@ -91,37 +91,132 @@ def save_file(file, user_id):
         return None, None
 
 
-def generate_file_signature(file_path, private_key):
-    current_app.logger.debug(f"Generating signature for file: {file_path}")
+def _get_safe_upload_path(file_path):
+    """Resolve a file path while preventing access outside UPLOAD_FOLDER."""
+    if not isinstance(file_path, str) or not file_path.strip():
+        return None
+
+    upload_root = os.path.realpath(
+        current_app.config['UPLOAD_FOLDER']
+    )
+    full_path = os.path.realpath(
+        os.path.join(upload_root, file_path)
+    )
+
     try:
-        full_path = os.path.join(
-            current_app.config['UPLOAD_FOLDER'], file_path)
-        with open(full_path, 'rb') as f:
-            file_data = f.read()
+        if os.path.commonpath([upload_root, full_path]) != upload_root:
+            current_app.logger.warning(
+                "Rejected file path outside upload directory"
+            )
+            return None
+    except ValueError:
+        return None
+
+    return full_path
+
+
+def generate_file_signature(file_path, private_key):
+    """Generate an RSA-PSS digital signature for an uploaded file."""
+
+    current_app.logger.info(
+        "[FILE SIGNATURE] Starting RSA-PSS signature generation"
+    )
+
+    full_path = _get_safe_upload_path(file_path)
+
+    if not full_path or not os.path.isfile(full_path):
+        current_app.logger.warning(
+            "[FILE SIGNATURE] File path invalid or file not found"
+        )
+        return None
+
+    try:
+        with open(full_path, 'rb') as file:
+            file_data = file.read()
+
+        current_app.logger.info(
+            "[FILE SIGNATURE] Signing file using RSA-PSS with SHA-256"
+        )
+
         signature = sign_file(file_data, private_key)
-        current_app.logger.info(f"Generated signature for file: {file_path}")
-        current_app.logger.info(f"signature for file: {file_path} is {signature}")
+
+        if not signature:
+            current_app.logger.error(
+                "[FILE SIGNATURE] Signature generation returned empty result"
+            )
+            return None
+
+        current_app.logger.info(
+            "[SUCCESS] Digital signature generated successfully for %s",
+            os.path.basename(full_path)
+        )
+
         return signature
-    except Exception as e:
-        current_app.logger.error(
-            f"Signature generation error for {file_path}: {str(e)}")
+
+    except Exception:
+        current_app.logger.exception(
+            "[ERROR] File signature generation failed"
+        )
         return None
 
 
 def verify_uploaded_file(file_path, signature, public_key):
-    current_app.logger.debug(f"Verifying signature for file: {file_path}")
+    """Verify an uploaded file using the sender's RSA public key."""
+
+    current_app.logger.info(
+        "[FILE AUDIT] Starting uploaded-file integrity verification"
+    )
+
+    if not signature or not public_key:
+        current_app.logger.warning(
+            "[WARNING] Missing file signature or sender public key"
+        )
+        return False
+
+    full_path = _get_safe_upload_path(file_path)
+
+    if not full_path or not os.path.isfile(full_path):
+        current_app.logger.warning(
+            "[WARNING] File path invalid or uploaded file not found"
+        )
+        return False
+
     try:
-        full_path = os.path.join(
-            current_app.config['UPLOAD_FOLDER'], file_path)
-        with open(full_path, 'rb') as f:
-            file_data = f.read()
-        verified = verify_file_signature(file_data, signature, public_key)
+        with open(full_path, 'rb') as file:
+            file_data = file.read()
+
         current_app.logger.info(
-            f"File signature verification for {file_path}: is {signature}")
+            "[FILE AUDIT] Sender public key retrieved"
+        )
         current_app.logger.info(
-            f"File signature verification for {file_path}: {'Success' if verified else 'Failed'}")
-        return verified
-    except Exception as e:
-        current_app.logger.error(
-            f"File verification error for {file_path}: {str(e)}")
+            "[FILE AUDIT] Verifying RSA-PSS signature with SHA-256"
+        )
+
+        verified = verify_file_signature(
+            file_data,
+            signature,
+            public_key
+        )
+
+        if verified:
+            current_app.logger.info(
+                "[SUCCESS] File digital signature verified successfully"
+            )
+            current_app.logger.info(
+                "[SUCCESS] File integrity check passed"
+            )
+        else:
+            current_app.logger.warning(
+                "[WARNING] File digital signature verification failed"
+            )
+            current_app.logger.warning(
+                "[WARNING] File integrity check failed"
+            )
+
+        return bool(verified)
+
+    except Exception:
+        current_app.logger.exception(
+            "[ERROR] File signature verification encountered an error"
+        )
         return False

@@ -26,7 +26,7 @@ from app.chat.utils import (
     verify_uploaded_file
 )
 from app.models import ChatRequest, Message, User
-
+from app.pki import validate_user_certificate
 
 chat_bp = Blueprint('chat', __name__)
 
@@ -59,14 +59,91 @@ def user_can_access_message(message):
         message.recipient_id
     )
 
+def get_safe_file_path(message):
+    """Resolve a message file path safely inside the upload directory."""
+
+    if not message.file_path:
+        return None
+
+    upload_folder = os.path.realpath(
+        current_app.config['UPLOAD_FOLDER']
+    )
+
+    relative_path = os.path.normpath(
+        message.file_path.replace('\\', '/')
+    )
+
+    # Reject absolute paths and directory traversal.
+    if os.path.isabs(relative_path) or relative_path.startswith('..'):
+        current_app.logger.warning(
+            f"Rejected unsafe file path for message {message.id}"
+        )
+        return None
+
+    full_path = os.path.realpath(
+        os.path.join(upload_folder, relative_path)
+    )
+
+    # Ensure the resolved path remains inside the upload directory.
+    if os.path.commonpath([upload_folder, full_path]) != upload_folder:
+        current_app.logger.warning(
+            f"File path escaped upload directory for message {message.id}"
+        )
+        return None
+
+    if not os.path.isfile(full_path):
+        return None
+
+    return full_path
+
+def verify_message_file_signature(message):
+    """Verify a file using the sender's certificate-validated public key."""
+
+    if not message.file_signature:
+        current_app.logger.warning(
+            "Missing file signature for message %s", message.id
+        )
+        return False
+
+    sender = User.query.get(message.sender_id)
+
+    if not sender:
+        current_app.logger.warning(
+            "Sender not found for file message %s", message.id
+        )
+        return False
+
+    try:
+        public_key = validate_user_certificate(sender)
+
+        if not public_key:
+            current_app.logger.warning(
+                "Sender certificate validation failed for message %s",
+                message.id
+            )
+            return False
+
+        return verify_uploaded_file(
+            message.file_path,
+            message.file_signature,
+            public_key
+        )
+
+    except Exception:
+        current_app.logger.exception(
+            "File signature verification error for message %s",
+            message.id
+        )
+        return False
+
 
 def process_message_for_display(msg):
     """
     Decrypt a message for the logged-in user and verify
-    its signature using the original sender's public key.
+    its signature using the sender's certificate-validated
+    public key.
 
-    Supports older outgoing messages that were stored
-    with plaintext in the body column.
+    Supports older outgoing messages stored as plaintext.
     """
 
     decrypted_body = ''
@@ -76,67 +153,82 @@ def process_message_for_display(msg):
 
     if not sender:
         current_app.logger.error(
-            f"Sender not found for message ID {msg.id}"
+            "Sender not found for message ID %s",
+            msg.id
         )
-
         return '[Sender unavailable]', False
 
     try:
+        # Decrypt the message.
         if msg.encrypted_body:
-            # Try decrypting with the logged-in user's private key.
             decrypted_body = decrypt_message(
                 msg.encrypted_body,
                 current_user.get_private_key()
             )
 
-        elif msg.sender_id == current_user.id and msg.body:
-            # Compatibility for old outgoing messages without encryption.
-            decrypted_body = msg.body
-
         elif msg.body:
-            # Compatibility for older records.
             decrypted_body = msg.body
 
         else:
             decrypted_body = ''
 
-        # Verify the signature using the ORIGINAL sender's public key.
-        if msg.signature:
+        # Validate the sender's certificate.
+        public_key = validate_user_certificate(sender)
+
+        if public_key is None:
+            current_app.logger.warning(
+                "Certificate validation failed for sender of message %s",
+                msg.id
+            )
+            signature_valid = False
+
+        elif msg.signature:
+            # Verify using the certificate's public key.
             signature_valid = verify_signature(
                 decrypted_body,
                 msg.signature,
-                sender.get_public_key()
+                public_key
             )
+
         else:
-            # Empty file-only messages may not have a text signature.
+            # Empty file-only messages may not have text signatures.
             signature_valid = not decrypted_body
 
     except Exception as e:
-
-        # Legacy outgoing messages may not be decryptable by the sender
-        # because older versions encrypted only for the recipient.
+        # Preserve compatibility with older outgoing messages.
         if msg.sender_id == current_user.id and msg.body:
             decrypted_body = msg.body
 
             try:
-                signature_valid = verify_signature(
-                    decrypted_body,
-                    msg.signature,
-                    sender.get_public_key()
-                ) if msg.signature else False
+                public_key = validate_user_certificate(sender)
+
+                signature_valid = (
+                    verify_signature(
+                        decrypted_body,
+                        msg.signature,
+                        public_key
+                    )
+                    if msg.signature and public_key
+                    else False
+                )
 
             except Exception:
+                current_app.logger.exception(
+                    "Legacy signature verification failed for message %s",
+                    msg.id
+                )
                 signature_valid = False
 
             current_app.logger.warning(
-                f"Using legacy plaintext for message ID {msg.id}"
+                "Using legacy plaintext for message ID %s",
+                msg.id
             )
 
         else:
-            current_app.logger.error(
-                f"Message decryption error for ID {msg.id}: {str(e)}"
+            current_app.logger.exception(
+                "Message processing error for ID %s",
+                msg.id
             )
-
             decrypted_body = '[Error decrypting message]'
             signature_valid = False
 
@@ -158,35 +250,7 @@ def get_chat_messages(user_id):
     ).order_by(Message.timestamp.asc()).all()
 
 
-def get_safe_file_path(message):
-    """Validate a stored file path before accessing it."""
 
-    if not message.file_path:
-        return None
-
-    safe_path = os.path.normpath(message.file_path)
-
-    if os.path.isabs(safe_path) or '..' in safe_path.split(os.sep):
-        current_app.logger.error(
-            f"Invalid file path for message {message.id}"
-        )
-        return None
-
-    file_path = os.path.join(
-        current_app.config['UPLOAD_FOLDER'],
-        safe_path
-    )
-
-    if not os.path.isfile(file_path):
-        current_app.logger.error(
-            f"File not found for message {message.id}"
-        )
-        return None
-
-    return file_path
-
-
-# ---------------------------------------------------------
 # CHAT INDEX
 # ---------------------------------------------------------
 
@@ -217,6 +281,20 @@ def chat(user_id):
 
     if recipient.id == current_user.id:
         abort(403)
+
+    # Validate sender and recipient certificates before processing.
+    sender_public_key = validate_user_certificate(current_user)
+    recipient_public_key = validate_user_certificate(recipient)
+
+    if sender_public_key is None or recipient_public_key is None:
+        current_app.logger.warning(
+            "Message rejected because sender or recipient certificate is invalid."
+        )
+        flash(
+            'Messaging is unavailable because a user certificate is invalid.',
+            'error'
+        )
+        return redirect(url_for('chat.index'))
 
     if not has_accepted_chat(user_id):
         flash(
@@ -315,12 +393,6 @@ def chat(user_id):
             signature = ''
 
             if message_body:
-
-                # Get recipient's RSA public key.
-                recipient_public_key = recipient.get_public_key()
-
-                # Get sender's RSA public key.
-                sender_public_key = current_user.get_public_key()
 
                 # Encrypt AES key for BOTH sender and recipient.
                 encrypted_message = encrypt_message(
@@ -533,7 +605,18 @@ def preview_file(message_id):
             'File not found or invalid file path.',
             'error'
         )
+        return redirect(url_for('chat.index'))
 
+    # Verify file integrity before allowing download.
+    if not verify_message_file_signature(message):
+        current_app.logger.warning(
+            "Download blocked: file signature invalid for message %s",
+            message.id
+        )
+        flash(
+            'File signature verification failed. Download blocked.',
+            'error'
+        )
         return redirect(url_for('chat.index'))
 
     mime_type, _ = mimetypes.guess_type(file_path)
@@ -715,55 +798,28 @@ def download_file(message_id):
 
         return redirect(url_for('chat.index'))
 
+
+
     # -----------------------------------------------------
     # VERIFY FILE DIGITAL SIGNATURE
     # -----------------------------------------------------
 
-    if message.file_signature:
+    if not verify_message_file_signature(message):
+        current_app.logger.warning(
+            "Download blocked: file signature invalid for message %s",
+            message.id
+        )
 
-        sender = User.query.get(message.sender_id)
+        flash(
+            'File signature verification failed. Download blocked.',
+            'error'
+        )
 
-        if not sender:
-            flash(
-                'Sender information unavailable.',
-                'error'
-            )
+        return redirect(url_for('chat.index'))
 
-            return redirect(url_for('chat.index'))
-
-        try:
-
-            is_valid = verify_uploaded_file(
-                file_path,
-                message.file_signature,
-                sender.get_public_key()
-            )
-
-            if not is_valid:
-
-                current_app.logger.error(
-                    f'File signature verification failed: {message.id}'
-                )
-
-                flash(
-                    'File signature verification failed.',
-                    'error'
-                )
-
-                return redirect(url_for('chat.index'))
-
-        except Exception as e:
-
-            current_app.logger.error(
-                f'File signature check error: {str(e)}'
-            )
-
-            flash(
-                'Error verifying file signature.',
-                'error'
-            )
-
-            return redirect(url_for('chat.index'))
+    # -----------------------------------------------------
+    # DOWNLOAD VERIFIED FILE
+    # -----------------------------------------------------
 
     mime_type, _ = mimetypes.guess_type(file_path)
 
@@ -929,11 +985,19 @@ def respond_chat_request(request_id):
 
     try:
 
-        signature_valid = verify_signature(
-            original_data,
-            chat_request.signature,
-            sender.get_public_key()
-        )
+        sender_public_key = validate_user_certificate(sender)
+
+        if sender_public_key is None:
+            current_app.logger.warning(
+                "Chat request rejected: sender certificate is invalid."
+            )
+            signature_valid = False
+        else:
+            signature_valid = verify_signature(
+                original_data,
+                chat_request.signature,
+                sender_public_key
+            )
 
     except Exception as e:
 
@@ -1056,7 +1120,13 @@ def api_test_signature():
 
     try:
 
-        public_key = sender.get_public_key()
+        public_key = validate_user_certificate(sender)
+
+        if public_key is None:
+            return jsonify({
+                'verified': False,
+                'result': 'Sender certificate is invalid.'
+            }), 403
 
         verified = verify_signature(
             message,

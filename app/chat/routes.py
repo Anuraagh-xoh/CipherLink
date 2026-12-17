@@ -1148,3 +1148,75 @@ def api_test_signature():
         return jsonify({
             'result': 'Signature verification error'
         }), 500
+
+# ---------------------------------------------------------
+# ADMIN: REVOKE USER CERTIFICATE
+# ---------------------------------------------------------
+
+@chat_bp.route(
+    '/admin/revoke_certificate/<int:user_id>',
+    methods=['POST']
+)
+@login_required
+def revoke_user_certificate(user_id):
+
+    # Only administrators can revoke certificates.
+    if not current_user.is_admin:
+        current_app.logger.warning(
+            "Unauthorized certificate revocation attempt by user %s",
+            current_user.id
+        )
+        abort(403)
+
+    target_user = User.query.get_or_404(user_id)
+
+    # Prevent accidental self-revocation.
+    if target_user.id == current_user.id:
+        return jsonify({
+            'success': False,
+            'error': 'You cannot revoke your own certificate.'
+        }), 400
+
+    if not target_user.certificate_pem:
+        return jsonify({
+            'success': False,
+            'error': 'The target user has no certificate.'
+        }), 400
+
+    if target_user.certificate_revoked:
+        return jsonify({
+            'success': False,
+            'error': 'The certificate is already revoked.'
+        }), 409
+
+    try:
+        target_user.certificate_revoked = True
+        target_user.certificate_revoked_at = datetime.now(timezone.utc)
+
+        db.session.commit()
+
+        current_app.logger.warning(
+            "Admin user %s revoked certificate for user %s",
+            current_user.id,
+            target_user.id
+        )
+
+        return jsonify({
+            'success': True,
+            'message': 'User certificate successfully revoked.',
+            'user_id': target_user.id,
+            'revoked': True
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+
+        current_app.logger.exception(
+            "Certificate revocation failed for user %s",
+            target_user.id
+        )
+
+        return jsonify({
+            'success': False,
+            'error': 'Certificate revocation failed.'
+        }), 500

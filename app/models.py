@@ -35,16 +35,21 @@ class User(UserMixin, db.Model):
     # X.509 digital certificate issued by CipherLink Root CA
     certificate_pem = db.Column(db.Text, nullable=True)
 
+    certificate_revoked = db.Column(
+        db.Boolean, default=False, nullable=False
+    )
+
+    certificate_revoked_at = db.Column(
+        db.DateTime(timezone=True), nullable=True
+    )
+
     created_at = db.Column(
         db.DateTime, default=lambda: datetime.now()
     )
 
-
-
     last_seen = db.Column(
         db.DateTime, default=lambda: datetime.now()
     )
-
     # Relationships
     messages_sent = db.relationship(
         'Message',

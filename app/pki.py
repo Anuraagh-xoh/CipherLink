@@ -48,6 +48,9 @@ def validate_user_certificate(user):
     try:
         if not user.certificate_pem:
             raise ValueError("User certificate is missing.")
+        # Reject revoked user certificates.
+        if user.certificate_revoked:
+            raise ValueError("User certificate has been revoked.")
 
         ca_certificate = load_root_ca()
 
